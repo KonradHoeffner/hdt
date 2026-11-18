@@ -5,8 +5,7 @@ use qwt::mem_dbg::{MemSize, SizeFlags};
 use qwt::{AccessBin, BitVector, BitVectorMut, RankBin, SelectBin, bitvector::rs_narrow::RSNarrow};
 #[cfg(feature = "cache")]
 use serde::{Deserialize, Serialize};
-use std::fmt;
-use std::io::BufRead;
+use std::{fmt, io::BufRead};
 
 /// Compact bitmap representation with rank and select support.
 #[derive(Clone)]
@@ -48,7 +47,8 @@ impl From<BitVector> for Bitmap {
 }
 
 impl From<BitVectorMut> for Bitmap {
-    fn from(bv: BitVectorMut) -> Self {
+    fn from(mut bv: BitVectorMut) -> Self {
+        bv.extend_with_zeros(bv.len().next_multiple_of(64) - bv.len());
         Bitmap { dict: <BitVectorMut as Into<BitVector>>::into(bv).into() }
     }
 }
