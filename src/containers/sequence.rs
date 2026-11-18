@@ -1,5 +1,4 @@
-use super::vbyte::encode_vbyte;
-use crate::containers::vbyte::read_vbyte;
+use super::vbyte::{encode_vbyte, read_vbyte};
 use bytesize::ByteSize;
 #[cfg(feature = "cache")]
 use serde::{self, Deserialize, Serialize};
@@ -55,6 +54,8 @@ impl TryFrom<u8> for SequenceType {
 pub enum Error {
     #[error("IO error")]
     Io(#[from] std::io::Error),
+    #[error("sequence memory allocation error")]
+    Oom(#[from] std::collections::TryReserveError),
     #[error("Invalid CRC8-CCIT checksum {0}, expected {1}")]
     InvalidCrc8Checksum(u8, u8),
     #[error("Invalid CRC32C checksum {0}, expected {1}")]
@@ -108,6 +109,9 @@ impl Sequence {
     /// Get the integer at the given index, counting from 0.
     /// Panics if the index is out of bounds.
     pub fn get(&self, index: usize) -> usize {
+        if self.bits_per_entry == 0 {
+            return 0;
+        }
         let scaled_index = index * self.bits_per_entry;
         let block_index = scaled_index / USIZE_BITS;
         let bit_index = scaled_index % USIZE_BITS;
@@ -173,14 +177,16 @@ impl Sequence {
         // read all but the last entry, since the last one is byte aligned
         let total_bits = bits_per_entry * entries;
         let full_byte_amount = (total_bits.div_ceil(USIZE_BITS).saturating_sub(1)) * size_of::<usize>();
-        let mut full_words = vec![0_u8; full_byte_amount];
+        let mut full_words = Vec::new();
+        full_words.try_reserve_exact(full_byte_amount)?;
+        full_words.resize(full_byte_amount, 0);
         reader.read_exact(&mut full_words)?;
-        let mut data: Vec<usize> = Vec::with_capacity(full_byte_amount / size_of::<usize>() + 2);
+        let mut data = Vec::<usize>::new();
+        data.try_reserve_exact(full_byte_amount / size_of::<usize>() + 2)?;
         // read entry body
-
         // turn the raw bytes into usize values
-        for word in full_words.chunks_exact(size_of::<usize>()) {
-            data.push(usize::from_le_bytes(<[u8; size_of::<usize>()]>::try_from(word)?));
+        for word in full_words.as_chunks::<{ size_of::<usize>() }>().0 {
+            data.push(usize::from_le_bytes(*word));
         }
 
         // keep track of history for CRC32
@@ -203,13 +209,11 @@ impl Sequence {
         reader.read_exact(&mut crc_code)?;
 
         let crc_code32 = u32::from_le_bytes(crc_code);
-        //let start = std::time::Instant::now();
         // validate entry body CRC32
         let crc32 = crc::Crc::<u32>::new(&crc::CRC_32_ISCSI);
         let mut digest = crc32.digest();
         digest.update(&history);
         let crc_calculated32 = digest.finalize();
-        //println!("Sequence of {} validated in {:?}", ByteSize(history.len() as u64), start.elapsed());
         if crc_calculated32 != crc_code32 {
             return Err(Error::InvalidCrc32Checksum(crc_calculated32, crc_code32));
         }
@@ -252,62 +256,31 @@ impl Sequence {
         Ok(())
     }
 
-    /*
-        // this is the new one using sucds but we are back to the old manual code + pack_bits with qwt for now
-        /// Pack the given integers., which have to fit into the given number of bits.
-        // pub fn new(nums: &[usize], bits_per_entry: usize) -> Sequence {
-        pub fn new(nums: &[usize]) -> Sequence {
-            let entries = nums.len();
-            if entries == 0 {
-                return Sequence { entries, bits_per_entry: 0, data: vec![] };
-            }
-            let bits_per_entry = nums.iter().max().unwrap().bit_width() as usize; // nightly only
-            let data = Vec::<usize>::new();
-            panic!("manual bit packing not implemented yet");
-            //let mut cv = CompactVector::with_capacity(nums.len(), bits_per_entry).expect("value too large");
-            // let cv = CompactVector::from_slice(nums).unwrap();
-            // let bits_per_entry = cv.width();
-            // let data = cv.into_bit_vector().into_words();
-            Sequence { entries, bits_per_entry, data }
-        }
-    }
-    */
-
     // could also determine bits per entry using max of numbers but that would take time
     // pub fn new(numbers: &[usize], bits_per_entry: usize) -> Sequence {
-    pub fn new(numbers: &[usize]) -> Sequence {
+    /// Pack borrowed or owned integers, releasing owned input on return.
+    pub fn new(numbers: impl AsRef<[usize]>) -> Sequence {
+        let numbers = numbers.as_ref();
         let entries = numbers.len();
         if entries == 0 {
             return Sequence { entries, bits_per_entry: 0, data: vec![] };
         }
         //let bits_per_entry = numbers.iter().max().unwrap().bit_width() as usize; // nightly only
         let bits_per_entry = (usize::BITS - numbers.iter().max().unwrap().leading_zeros()) as usize; // emulate bit_width using stable API
-        let numbers8 = Self::pack_bits(numbers, bits_per_entry);
         // reuse pack_bits by Greg Hanson, which is designed for writing directly, and put it
         // into usize chunks, could also rewrite pack_bits for usize later but first get a functioning prototype
-        let bytes = numbers8.len();
-        let rest_byte_amount = bytes % size_of::<usize>();
-        let full_byte_amount = bytes - rest_byte_amount;
-        let mut data = Vec::<usize>::new();
-        let full_words = &numbers8[..full_byte_amount];
-        for word in full_words.chunks_exact(size_of::<usize>()) {
-            data.push(usize::from_le_bytes(<[u8; size_of::<usize>()]>::try_from(word).unwrap()));
-        }
-        if rest_byte_amount > 0 {
-            let mut last = [0u8; size_of::<usize>()];
-            last[..rest_byte_amount].copy_from_slice(&numbers8[full_byte_amount..]);
-            data.push(usize::from_le_bytes(last));
-        }
+        let numbers8 = Self::pack_bits(numbers.iter().copied(), bits_per_entry);
+        let data = Self::bytes_to_words(&numbers8);
         Sequence { entries, bits_per_entry, data }
     }
 
     // manual compact integer sequence, as sucds lib does not allow export of internal storage
-    fn pack_bits(numbers: &[usize], bits_per_entry: usize) -> Vec<u8> {
-        let mut output = Vec::new();
+    fn pack_bits(values: impl Iterator<Item = usize>, bits_per_entry: usize) -> Vec<u8> {
+        let mut output = Vec::with_capacity(values.size_hint().0.saturating_mul(bits_per_entry).div_ceil(8));
         let mut current_byte = 0u8;
         let mut bit_offset = 0;
 
-        for value in numbers {
+        for value in values {
             let mut val = value & ((1 << bits_per_entry) - 1); // mask to get only relevant bits
             let mut bits_left = bits_per_entry;
 
@@ -335,6 +308,40 @@ impl Sequence {
             output.push(current_byte);
         }
         output
+    }
+
+    /// Repack packed bytes into little-endian `usize` words for storage in `data`.
+    fn bytes_to_words(bytes: &[u8]) -> Vec<usize> {
+        let rest_byte_amount = bytes.len() % size_of::<usize>();
+        let full_byte_amount = bytes.len() - rest_byte_amount;
+        let mut words = Vec::with_capacity(bytes.len().div_ceil(size_of::<usize>()));
+        for word in bytes[..full_byte_amount].as_chunks::<{ size_of::<usize>() }>().0 {
+            words.push(usize::from_le_bytes(*word));
+        }
+        if rest_byte_amount > 0 {
+            let mut last = [0u8; size_of::<usize>()];
+            last[..rest_byte_amount].copy_from_slice(&bytes[full_byte_amount..]);
+            words.push(usize::from_le_bytes(last));
+        }
+        words
+    }
+
+    /// Same as [`Self::new`] but accepts `&[u32]` values directly, avoiding a
+    /// `Vec<usize>` intermediate. The values are widened to `usize` during
+    /// bit-packing only — no separate `Vec<usize>` is ever allocated.
+    ///
+    /// Used by the op-index builder where every value fits in `u32` (they
+    /// are Y-level positions capped at ~2^28 for any realistic HDT).
+    pub fn new_from_u32(numbers: &[u32]) -> Sequence {
+        let entries = numbers.len();
+        if entries == 0 {
+            return Sequence { entries, bits_per_entry: 0, data: vec![] };
+        }
+        let bits_per_entry = (u32::BITS - numbers.iter().max().unwrap().leading_zeros()) as usize;
+        // Widen u32→usize in the iterator while bit-packing, so no Vec<usize> intermediate is ever allocated.
+        let output = Self::pack_bits(numbers.iter().map(|&value| value as usize), bits_per_entry);
+        let data = Self::bytes_to_words(&output);
+        Sequence { entries, bits_per_entry, data }
     }
 }
 
@@ -377,7 +384,7 @@ mod tests {
         assert_eq!(cursor.position(), buf.len() as u64);
         // new and pack_bits
         let s3 = Sequence::new(&numbers);
-        //let s3 = Sequence::new(&numbers, 4);
+        assert_eq!(s3, Sequence::new(numbers.clone()));
         let mut buf3 = Vec::<u8>::new();
         s3.write(&mut buf3)?;
         //assert_eq!(s, s3);

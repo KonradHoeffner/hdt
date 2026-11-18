@@ -2,12 +2,12 @@
 use crate::containers::vbyte::{encode_vbyte, read_vbyte};
 use bytesize::ByteSize;
 use qwt::bitvector::rs_narrow::RSNarrow;
-use qwt::{AccessBin, BitVector, BitVectorMut, RankBin, SelectBin, SpaceUsage};
+use qwt::mem_dbg::{MemSize, SizeFlags};
+use qwt::{AccessBin, BitVector, BitVectorMut, RankBin, SelectBin};
 #[cfg(feature = "cache")]
 use serde::{Deserialize, Serialize};
 use std::fmt;
 use std::io::BufRead;
-use std::mem::size_of;
 
 /// Compact bitmap representation with rank and select support.
 #[derive(Clone)]
@@ -24,6 +24,8 @@ pub type Result<T> = core::result::Result<T, Error>;
 pub enum Error {
     #[error("IO error")]
     Io(#[from] std::io::Error),
+    #[error("bitmap memory allocation error")]
+    Oom(#[from] std::collections::TryReserveError),
     #[error("Invalid CRC8-CCIT checksum {0}, expected {1}")]
     InvalidCrc8Checksum(u8, u8),
     #[error("Invalid CRC32C checksum {0}, expected {1}")]
@@ -45,31 +47,30 @@ impl From<BitVector> for Bitmap {
 }
 
 impl From<BitVectorMut> for Bitmap {
-    fn from(bv: BitVectorMut) -> Self { Bitmap { dict: <BitVectorMut as Into<BitVector>>::into(bv).into() } }
+    fn from(mut bv: BitVectorMut) -> Self {
+        bv.extend_with_zeros(bv.len().next_multiple_of(64) - bv.len());
+        Bitmap { dict: <BitVectorMut as Into<BitVector>>::into(bv).into() }
+    }
 }
 
 impl Bitmap {
     /// Construct a bitmap from an existing bitmap in form of a vector, which doesn't have rank and select support. Number of bits multiple of 64.
-    pub fn new(data: Vec<u64>) -> Self {
-        let mut v = BitVectorMut::new();
-        for d in data {
-            v.append_bits(d, 64);
-        }
-        let dict: BitVector = v.into();
-        Bitmap { dict: dict.into() }
+    pub fn new(data: &[u64]) -> Self {
+        let v: BitVector = BitVectorMut::from_packed_data(data, data.len() * 64).into();
+        Bitmap { dict: v.into() }
     }
 
     /// Size in bytes on the heap.
-    pub fn size_in_bytes(&self) -> usize { self.dict.space_usage_byte() }
+    pub fn size_in_bytes(&self) -> usize { self.dict.mem_size(SizeFlags::default()) }
 
     /// Number of bits in the bitmap, multiple of 64
     pub fn len(&self) -> usize {
-        self.dict.n_zeros() + self.dict.n_ones() // RSNarrow.len() is not public
+        self.dict.count_zeros() + self.dict.count_ones() // RSNarrow.len() is not public
         // self.dict.bv_len() // only on RSWide
     }
 
     /// Number of bits set
-    pub fn num_ones(&self) -> usize { self.dict.n_ones() }
+    pub fn num_ones(&self) -> usize { self.dict.count_ones() }
 
     /// Returns the position of the k-1-th one bit or None if there aren't that many.
     pub fn select1(&self, k: usize) -> Option<usize> { self.dict.select1(k) }
@@ -117,13 +118,16 @@ impl Bitmap {
 
         // read all but the last word, last word is byte aligned
         let full_byte_amount = ((num_bits - 1) >> 6) * 8;
-        let mut full_words = vec![0_u8; full_byte_amount];
-        // div_ceil is unstable
-        let mut data: Vec<u64> = Vec::with_capacity(full_byte_amount / 8 + usize::from(full_byte_amount % 8 != 0));
+        let mut full_words = Vec::new();
+        full_words.try_reserve_exact(full_byte_amount)?;
+        full_words.resize(full_byte_amount, 0);
         reader.read_exact(&mut full_words)?;
+        let mut data = Vec::<u64>::new();
+        // div_ceil is unstable
+        data.try_reserve_exact(full_byte_amount / 8 + usize::from(full_byte_amount % 8 != 0))?;
 
-        for word in full_words.chunks_exact(size_of::<u64>()) {
-            data.push(u64::from_le_bytes(<[u8; 8]>::try_from(word)?));
+        for word in full_words.as_chunks::<8>().0 {
+            data.push(u64::from_le_bytes(*word));
         }
 
         // initiate computation of CRC32
@@ -155,7 +159,7 @@ impl Bitmap {
         if crc_calculated != crc_code {
             return Err(InvalidCrc32Checksum(crc_calculated, crc_code));
         }
-        Ok(Self::new(data))
+        Ok(Self::new(&data))
     }
 
     pub fn write(&self, w: &mut impl std::io::Write) -> Result<()> {
@@ -184,7 +188,7 @@ impl Bitmap {
         };
 
         w.write_all(bytes)?;
-        hasher.update(&bytes);
+        hasher.update(bytes);
         let crc_code = hasher.finalize();
         let crc_code = crc_code.to_le_bytes();
         w.write_all(&crc_code)?;
@@ -199,21 +203,20 @@ mod tests {
     use pretty_assertions::assert_eq;
 
     #[test]
-    fn bugtest() -> color_eyre::Result<()> {
+    fn bugtest() {
         let mut v = BitVectorMut::new();
         v.push(true);
         v.push(false);
         let bv: BitVector = v.into();
         let rs: RSNarrow = bv.into();
-        rs.n_zeros();
-        Ok(())
+        rs.count_zeros();
     }
 
     #[test]
     fn write() -> color_eyre::Result<()> {
         init();
         let bits: Vec<u64> = vec![0b10111];
-        let bitmap = Bitmap::new(bits);
+        let bitmap = Bitmap::new(&bits);
         assert_eq!(bitmap.len(), 64);
         // position of k-1th 1 bit
         // read bits from right to left, i.e. last one is pos 0

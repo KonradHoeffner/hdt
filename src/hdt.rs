@@ -5,17 +5,19 @@ use crate::triples::{Id, ObjectIter, PredicateIter, PredicateObjectIter, Subject
 use crate::{FourSectDict, header};
 use bytesize::ByteSize;
 use log::{debug, error};
-#[cfg(feature = "cache")]
-use std::fs::File;
-#[cfg(feature = "cache")]
-use std::io::{Seek, SeekFrom, Write};
+use std::io::{BufRead, Write};
 use std::iter;
 use std::sync::Arc;
+#[cfg(feature = "cache")]
+use std::{fs::File, io::Seek, io::SeekFrom, path::Path, path::PathBuf};
 
 pub type Result<T> = core::result::Result<T, Error>;
 
 #[cfg(feature = "cache")]
-const CACHE_EXT: &str = "index.v1-rust-cache";
+pub const CACHE_EXT: &str = "index.v1-rust-cache";
+#[cfg(feature = "nt")]
+#[path = "concurrent_interner.rs"]
+mod concurrent_interner;
 #[cfg(feature = "nt")]
 #[path = "nt.rs"]
 /// Converting N-Triples to HDT, available only if HDT is built with the experimental `"nt"` feature.
@@ -27,7 +29,7 @@ mod nt;
 pub struct Hdt {
     //global_ci: ControlInfo,
     // header is not necessary for querying but shouldn't waste too much space and we need it for writing in the future, may also make it optional
-    header: Header,
+    pub header: Header,
     /// in-memory representation of dictionary
     pub dict: FourSectDict,
     /// in-memory representation of triples
@@ -62,7 +64,13 @@ pub enum Error {
 
 impl Hdt {
     #[deprecated(since = "0.4.0", note = "please use `read` instead")]
-    pub fn new<R: std::io::BufRead>(reader: R) -> Result<Self> { Self::read(reader) }
+    pub fn new(reader: impl BufRead) -> Result<Self> { Self::read(reader) }
+
+    /// Validates the leading global control info chunk, then returns the header section.
+    pub fn read_header<R: BufRead>(reader: &mut R) -> header::Result<Header> {
+        ControlInfo::read(reader)?;
+        Header::read(reader)
+    }
 
     /// Creates an immutable HDT instance containing the dictionary and triples from the given reader.
     /// The reader must point to the beginning of the data of an HDT file.
@@ -74,9 +82,8 @@ impl Hdt {
     /// let file = std::fs::File::open("tests/resources/snikmeta.hdt").expect("error opening file");
     /// let hdt = hdt::Hdt::read(std::io::BufReader::new(file)).unwrap();
     /// ```
-    pub fn read<R: std::io::BufRead>(mut reader: R) -> Result<Self> {
-        ControlInfo::read(&mut reader)?;
-        let header = Header::read(&mut reader)?;
+    pub fn read<R: BufRead>(mut reader: R) -> Result<Self> {
+        let header = Self::read_header(&mut reader)?;
         let unvalidated_dict = FourSectDict::read(&mut reader)?;
         let triples = TriplesBitmap::read_sect(&mut reader)?;
         let dict = unvalidated_dict.validate()?;
@@ -88,10 +95,10 @@ impl Hdt {
 
     /// Write as N-Triples
     #[cfg(feature = "sophia")]
-    pub fn write_nt(&self, write: &mut impl std::io::Write) -> std::io::Result<()> {
+    pub fn write_nt(&self, write: &mut impl Write) -> std::io::Result<()> {
         use sophia::api::prelude::TripleSerializer;
-        use sophia::turtle::serializer::nt::NtSerializer;
-        NtSerializer::new(write).serialize_graph(self).map_err(|e| std::io::Error::other(format!("{e}")))?;
+        use sophia::turtle::serializer::nt::NTriplesSerializer;
+        NTriplesSerializer::new(write).serialize_graph(self).map_err(|e| std::io::Error::other(format!("{e}")))?;
         Ok(())
     }
 
@@ -103,12 +110,11 @@ impl Hdt {
     /// The initial HDT specification at <http://www.w3.org/Submission/2011/03/> is outdated and not supported.
     /// # Example
     /// ```
-    /// let hdt = hdt::Hdt::read_from_path(std::path::Path::new("tests/resources/snikmeta.hdt")).unwrap();
+    /// let hdt = hdt::Hdt::read_from_path("tests/resources/snikmeta.hdt").unwrap();
     /// ```
     #[cfg(feature = "cache")]
-    pub fn read_from_path(f: &std::path::Path) -> Result<Self> {
-        use log::warn;
-
+    pub fn read_from_path(f: impl AsRef<Path>) -> Result<Self> {
+        let f = f.as_ref();
         let source = File::open(f)?;
         let mut reader = std::io::BufReader::new(source);
         ControlInfo::read(&mut reader)?;
@@ -123,7 +129,7 @@ impl Hdt {
             match Self::load_with_cache(&mut reader, &index_file_path, header.length) {
                 Ok(triples) => triples,
                 Err(e) => {
-                    warn!("error loading cache, overwriting: {e}");
+                    log::warn!("error loading cache, overwriting: {e}");
                     reader.seek(SeekFrom::Start(pos))?;
                     Self::load_without_cache(&mut reader, &index_file_path, header.length)?
                 }
@@ -140,8 +146,8 @@ impl Hdt {
     }
 
     #[cfg(feature = "cache")]
-    fn load_without_cache<R: std::io::BufRead>(
-        mut reader: R, index_file_path: &std::path::PathBuf, header_length: usize,
+    fn load_without_cache<R: BufRead>(
+        mut reader: R, index_file_path: &PathBuf, header_length: usize,
     ) -> Result<TriplesBitmap> {
         use log::warn;
 
@@ -155,8 +161,8 @@ impl Hdt {
     }
 
     #[cfg(feature = "cache")]
-    fn load_with_cache<R: std::io::BufRead>(
-        mut reader: R, index_file_path: &std::path::PathBuf, header_length: usize,
+    fn load_with_cache<R: BufRead>(
+        mut reader: R, index_file_path: &PathBuf, header_length: usize,
     ) -> core::result::Result<TriplesBitmap, Box<dyn std::error::Error>> {
         use std::io::Read;
         // load cached index
@@ -180,7 +186,7 @@ impl Hdt {
     /// Writes a custom cache file to improve load times. This cache file is usuable only by
     /// this library and is not intended to be used with hdt-cpp or hdt-java versions of the HDT tooling
     pub fn write_cache(
-        index_file_path: &std::path::PathBuf, triples: &TriplesBitmap, header_length: usize,
+        index_file_path: &PathBuf, triples: &TriplesBitmap, header_length: usize,
     ) -> core::result::Result<(), Box<dyn std::error::Error>> {
         let new_index_file = File::create(index_file_path)?;
         let mut writer = std::io::BufWriter::new(new_index_file);
@@ -190,7 +196,7 @@ impl Hdt {
         Ok(())
     }
 
-    pub fn write(&self, write: &mut impl std::io::Write) -> Result<()> {
+    pub fn write(&self, write: &mut impl Write) -> Result<()> {
         ControlInfo::global().write(write)?;
         self.header.write(write)?;
         self.dict.write(write)?;
@@ -308,6 +314,37 @@ impl Hdt {
             [None, None, None] => Box::new(self.triples_all()),
         }
     }
+
+    /// Get all internal triple IDs that fit the given triple patterns, where `None` stands for a variable.
+    /// Used for specific optimizations, call triples_with_pattern instead to get actual string results.
+    pub fn triple_ids_with_pattern<'a>(
+        &'a self, sp: Option<&'a str>, pp: Option<&'a str>, op: Option<&'a str>,
+    ) -> Box<dyn Iterator<Item = TripleId> + 'a> {
+        let pattern: [Option<usize>; 3] =
+            [(0, sp), (1, pp), (2, op)].map(|(i, x)| x.map(|x| self.dict.string_to_id(x, IdKind::KINDS[i])));
+        // fail fast if any constant is 0, meaning missing from the dict
+        if pattern.contains(&Some(0)) {
+            return Box::new(iter::empty());
+        }
+        // we did not fail, so all constants are >0 so we transform None values into 0 to signify variables
+        let pattern: TripleId = pattern.map(|x| x.unwrap_or(0));
+        self.triple_ids_with_id_pattern(pattern)
+    }
+
+    /// Get all internal triple IDs that fit the given triple patterns, where 0 stands for a variable.
+    /// Used for specific optimizations, call triples_with_pattern instead to get actual string results.
+    pub fn triple_ids_with_id_pattern<'a>(&'a self, pattern: TripleId) -> Box<dyn Iterator<Item = TripleId> + 'a> {
+        let ts = &self.triples;
+        let [s, p, o] = pattern;
+        // can't use slice: half_open_range_patterns_in_slices is still unstable, see https://github.com/rust-lang/rust/issues/67264
+        match (s, p, o) {
+            (1.., ..) => Box::new(SubjectIter::with_pattern(ts, [s, p, o]).map(move |t| [s, t[1], t[2]])),
+            (0, 1.., 1..) => Box::new(PredicateObjectIter::new(ts, p, o).map(move |sid| [sid, p, o])),
+            (0, 1.., 0) => Box::new(PredicateIter::new(ts, p).map(move |t| [t[0], p, t[2]])),
+            (0, 0, 1..) => Box::new(ObjectIter::new(ts, o).map(move |t| [t[0], t[1], o])),
+            (0, 0, 0) => Box::new(self.triples.into_iter()),
+        }
+    }
 }
 
 /// A TripleCache stores the `Arc<str>` of the last returned triple
@@ -366,10 +403,40 @@ pub mod tests {
         init();
         let hdt = snikmeta()?;
         snikmeta_check(&hdt)?;
+        let mut buf = Vec::new();
+        hdt.write(&mut buf)?;
+        const CRC: crc::Crc<u32> = crc::Crc::<u32>::new(&crc::CRC_32_ISCSI);
+        let crc = CRC.checksum(&buf);
+        let hdt2 = Hdt::read(std::io::Cursor::new(buf.clone()))?;
+        snikmeta_check(&hdt2)?;
+        // Regression for #130: the same graph must serialize to the same bytes for archival.
+        for _ in 0..3 {
+            buf.clear();
+            hdt2.write(&mut buf)?;
+            assert_eq!(crc, CRC.checksum(&buf), "checksum differs between serializations");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn modify_header() -> Result<()> {
+        use crate::containers::rdf::{Id as RdfId, Term as RdfTerm, Triple as RdfTriple};
+
+        init();
+        let mut hdt = snikmeta()?;
+        let triple = RdfTriple::new(
+            RdfId::Named("http://example.org/dataset".to_owned()),
+            "https://decisym.ai/de#graphIRI".to_owned(),
+            RdfTerm::Id(RdfId::Named("http://example.org/graph".to_owned())),
+        );
+        assert!(!hdt.header.body.contains(&triple));
+        hdt.header.body.insert(triple.clone());
+
         let mut buf = Vec::<u8>::new();
         hdt.write(&mut buf)?;
-        let hdt2 = Hdt::read(std::io::Cursor::new(buf))?;
-        snikmeta_check(&hdt2)?;
+        let reloaded = Hdt::read(std::io::Cursor::new(buf))?;
+
+        assert!(reloaded.header.body.contains(&triple));
         Ok(())
     }
 
@@ -379,7 +446,6 @@ pub mod tests {
     #[test]
     fn cache() -> Result<()> {
         use fs_err::remove_file;
-        use std::path::Path;
         init();
         // start with an empty cache
         let filename = "tests/resources/snikmeta.hdt";
@@ -399,7 +465,8 @@ pub mod tests {
             let path_empty_nt = Path::new("tests/resources/empty.nt");
             // it's empty so we could just pass an empty buffer
             let hdt_empty = Hdt::read_nt(path_empty_nt)?;
-            let filename_empty_hdt = "tests/resources/empty.hdt";
+            fs_err::create_dir_all("tests/resources/generated")?;
+            let filename_empty_hdt = "tests/resources/generated/empty.hdt";
             let path_empty_hdt = Path::new(filename_empty_hdt);
             if !path_empty_hdt.exists() {
                 let file_empty_hdt = File::create(filename_empty_hdt)?;

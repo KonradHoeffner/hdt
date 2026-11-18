@@ -1,50 +1,65 @@
 [package]
 name = "hdt"
-version = "0.5.0"
-repository = "https://github.com/konradhoeffner/hdt"
-authors = ["Tim Baccaert <tbaccaer@vub.be>", "Konrad Höffner"]
+version = "0.8.0"
+repository = "https://github.com/KonradHoeffner/hdt"
+authors = ["Tim Baccaert <tbaccaer@vub.be>", "Konrad Höffner", "Greg Hanson"]
 license = "MIT"
 description = "Library for the Header Dictionary Triples (HDT) RDF compression format."
 keywords = ["rdf", "hdt", "compression", "file-format"]
 categories = ["compression", "filesystem", "parsing", "web-programming"]
 readme = "README.md"
 edition = "2024"
-rust-version = "1.87"
+rust-version = "1.89"
+exclude = ["tests/resources/rdf-tests"]
 
 [package.metadata."docs.rs"]
 all-features = true
+
 
 [dependencies]
 bytesize = "2"
 crc = "3"
 ntriple = "0.1"
-sophia = { version = "0.9", optional = true }
+sophia = { version = "0.10", optional = true }
 thiserror = "2"
 log = "0.4"
-env_logger = { version = "0.11", default-features = false, features = ["auto-color"] }
-mownstr = "0.3"
+mownstr = { version = "0.3", optional = true }
 bincode = { version = "2", optional = true, default-features = false, features = ["std", "serde"] }
-rayon = { version = "1.11.0", default-features = false }
+rayon = { version = "1.12.0", default-features = false }
 serde = { version = "1", optional = true, features = ["derive"] }
 spareval = { version = "0.2" , optional = true }
 spargebra = { version = "0.4", optional = true, default-features = false }
 eyre = { version = "0.6", optional = true }
 color-eyre = { version = "0.6", optional = true }
-clap = { version = "4.5", optional = true, features = ["derive"] }
-fs-err = { version = "3.1.0", optional = true }
+clap = { version = "4.6", optional = true, features = ["derive"] }
+fs-err = { version = "3.3.2", optional = true }
 bitset-core = { version = "0.1.1", optional = true }
-oxttl = { version = "0.2.1", optional = true }
-lasso = { version = "0.7.3", features = ["multi-threaded"], optional = true }
-qwt = { git = "https://github.com/KonradHoeffner/qwt", rev = "460b21a" }
+oxttl = { version = "0.2.5", optional = true }
+oxrdf = { version = "0.3", optional = true }
+hashbrown = { version = "0.17", optional = true }
+ahash = { version = "0.8", optional = true }
+qwt = "0.4.0"
+
 
 [features]
 default = ["sophia"]
-sophia = ["dep:sophia"]
+sophia = ["dep:sophia", "dep:mownstr"]
 cli = ["sophia", "nt", "dep:eyre", "dep:color-eyre", "dep:clap","dep:fs-err"]
 cache = ["dep:serde", "dep:bincode"]
 sparql = ["dep:spareval", "dep:spargebra"]
-nt = ["dep:lasso","dep:oxttl","dep:bitset-core"]
+nt = ["dep:hashbrown","dep:ahash","dep:oxttl","dep:oxrdf","dep:bitset-core"]
 
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen = "0.2"
+# manual feature override to compile the transitive dependency of qwt 0.4.0 with wasm
+getrandom_02 = { package="getrandom", version = "0.2", features = ["js"] }
+# manual feature override to compile the transitive dependency of sophia 0.10 with wasm
+# the current wasm example doesn't use Sophia so if this breaks again we may just
+uuid = { version = "1", features = ["js"] }
+console_error_panic_hook = "0.1"
+serde = "1"
+serde_json = "1"
+ 
 [[bench]]
 name = "criterion"
 harness = false
@@ -55,6 +70,7 @@ harness = false
 
 [lib]
 bench = false
+crate-type = ["rlib", "cdylib"]
 
 [[bin]]
 name = "hdt"
@@ -67,8 +83,12 @@ opt-level = 1
 pretty_assertions = "1"
 env_logger = { version = "0.11", default-features = false, features = ["auto-color"] }
 criterion = { version = "0.8", default-features = false, features = ["cargo_bench_support", "html_reports"] }
-gungraun = "0.17"
+gungraun = "0.20"
 color-eyre = "0.6"
-fs-err = "3.1.0"
+fs-err = "3.3.2"
 sparesults = "0.3"
 walkdir = "2.5.0"
+
+[[example]]
+name = "write"
+required-features = ["sophia"]

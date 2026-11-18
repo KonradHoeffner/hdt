@@ -77,6 +77,21 @@ let hdt = hdt::Hdt::read_from_path(std::path::Path::new("tests/resources/snikmet
 
 The `sparql` feature implements [spareval](https://crates.io/crates/spareval) .
 
+### Web Assembly
+Web Assembly allows purely client-side HDT in the browser.
+It is gated behind the wasm32-unknown-unknown target and not a feature but is still experimental.
+We don't release the compiled artifacts to NPM yet (please open an issue if you need this or something else) so for now you need to build them yourself.
+Open [test-wasm.html](tests/resources/test-wasm.html) to test it and see the source code for how to load and query HDT with Wasm.
+Due to CORS browser restrictions you may have to run a local server e.g. on port 8000 and then open <http://localhost:8000/tests/resources/test-wasm.html>.
+This test page requires [persondata\_en\_10k.hdt](https://github.com/KonradHoeffner/hdt/releases/download/benchmarkdata/persondata_en_10k.hdt.bz2) placed in `tests/resources`
+
+```sh
+rustup target add wasm32-unknown-unknown
+cargo install wasm-pack
+RUSTFLAGS="-C target-feature=+simd128" wasm-pack build --target web --release
+python -m http.server 8000
+```
+
 ## API Documentation
 
 See [docs.rs/latest/hdt](https://docs.rs/hdt) or generate for yourself with `cargo doc --no-deps` without disabling default features.
@@ -109,6 +124,7 @@ $ cargo bench --bench criterion
 ```
 
 * requires [persondata\_en.hdt](https://github.com/KonradHoeffner/hdt/releases/download/benchmarkdata/persondata_en.hdt.bz2) placed in `tests/resources`
+* with the "nt" feature it also requires the file above converted to [persondata\_en.nt] in the same directory
 
 ## Gungraun benchmark
 
@@ -117,7 +133,7 @@ cargo bench --bench gungraun
 ```
 
 * requires [persondata\_en\_10k.hdt](https://github.com/KonradHoeffner/hdt/releases/download/benchmarkdata/persondata_en_10k.hdt.bz2) placed in `tests/resources`
-* requires [Valgrind](https://valgrind.org/) to be installed
+* requires [Valgrind](https://valgrind.org/) and [gungraun-runner](https://gungraun.github.io/gungraun/latest/html/installation/gungraun.html) to be installed
 * may require a conservative target CPU like `RUSTFLAGS="-C target-cpu=skylake" cargo bench --bench gungraun`
 
 ## Comparative benchmark suite
@@ -159,6 +175,9 @@ If you cite the repository and mention names (which you don't have to), please d
 Höffner, Konrad, and Tim Baccaert. "hdt-rs: A Rust library for the Header Dictionary Triples binary RDF compression format." *Journal of Open Source Software*, vol. 8, no. 84, 2023, p. 5114, https://doi.org/10.21105/joss.05114.
 
 ### Contribute
-We are happy to receive pull requests.
-Please use `cargo fmt` before committing, make sure that `cargo test` succeeds and that the code compiles on the stable and nightly toolchain both with and without the "sophia" feature active.
+We are happy to receive pull requests, especially those that simplify or shorten existing code, improve error handling or optimize performance.
+To keep the library lightweight, new features must have a real-world use case and clearly outweigh their maintenance burden.
+
+Please use `cargo fmt` before committing, make sure that `cargo test` succeeds and that the code compiles on the stable and nightly toolchain both with and without affected feature active.
 `cargo clippy` should not report any warnings.
+Performance related PRs should include replicable measurements, for example using the integrated benchmarks.

@@ -9,11 +9,15 @@ use std::cmp::{Ordering, min};
 use std::collections::BTreeSet;
 use std::io::{BufRead, Write};
 use std::sync::Arc;
+#[cfg(not(any(target_arch = "wasm32", target_arch = "wasm64")))]
 use std::thread::{JoinHandle, spawn};
 use std::{fmt, str};
 use thiserror::Error;
 
 pub type Result<T> = core::result::Result<T, Error>;
+
+/// Type alias for the internal read result to reduce complexity
+type ReadInternalResult = (usize, usize, Sequence, Arc<[u8]>, [u8; 4]);
 
 /// Dictionary section with plain front coding.
 //#[derive(Clone)]
@@ -221,8 +225,9 @@ impl DictSectPFC {
     /// deprecated: we should be able to remove this as it is public now
     pub const fn num_strings(&self) -> usize { self.num_strings }
 
-    /// Returns an unverified dictionary section together with a handle to verify the checksum.
-    pub fn read<R: BufRead>(reader: &mut R) -> Result<JoinHandle<Result<Self>>> {
+    /// Common parsing logic for reading a dictionary section.
+    /// Returns the parsed components and the CRC32 code to be verified.
+    fn read_internal<R: BufRead>(reader: &mut R) -> Result<ReadInternalResult> {
         // https://www.rdfhdt.org/hdt-binary-format/#DictionarySection specifies "unsigned 32bit value preamble" but 8bit is used in practice
         let mut preamble = [0_u8];
         reader.read_exact(&mut preamble)?;
@@ -269,18 +274,37 @@ impl DictSectPFC {
         // read packed data CRC32
         let mut crc_code = [0u8; 4];
         reader.read_exact(&mut crc_code)?;
-        let cloned_data = Arc::clone(&packed_data);
-        Ok(spawn(move || {
-            let crc32 = crc::Crc::<u32>::new(&crc::CRC_32_ISCSI);
-            let mut digest32 = crc32.digest();
-            digest32.update(&cloned_data[..]);
-            let crc_calculated32 = digest32.finalize();
-            let crc_code32 = u32::from_le_bytes(crc_code);
-            if crc_calculated32 != crc_code32 {
-                return Err(Error::InvalidCrc32Checksum(crc_calculated32, crc_code32));
-            }
-            Ok(DictSectPFC { num_strings, block_size, sequence, packed_data })
-        }))
+
+        Ok((num_strings, block_size, sequence, packed_data, crc_code))
+    }
+
+    /// Verifies the CRC32 checksum and constructs the DictSectPFC.
+    fn verify_and_construct(
+        num_strings: usize, block_size: usize, sequence: Sequence, packed_data: Arc<[u8]>, crc_code: [u8; 4],
+    ) -> Result<Self> {
+        let crc32 = crc::Crc::<u32>::new(&crc::CRC_32_ISCSI);
+        let mut digest32 = crc32.digest();
+        digest32.update(&packed_data[..]);
+        let crc_calculated32 = digest32.finalize();
+        let crc_code32 = u32::from_le_bytes(crc_code);
+        if crc_calculated32 != crc_code32 {
+            return Err(Error::InvalidCrc32Checksum(crc_calculated32, crc_code32));
+        }
+        Ok(DictSectPFC { num_strings, block_size, sequence, packed_data })
+    }
+
+    /// Returns an unverified dictionary section together with a handle to verify the checksum.
+    #[cfg(not(any(target_arch = "wasm32", target_arch = "wasm64")))]
+    pub fn read<R: BufRead>(reader: &mut R) -> Result<JoinHandle<Result<Self>>> {
+        let (num_strings, block_size, sequence, packed_data, crc_code) = Self::read_internal(reader)?;
+        Ok(spawn(move || Self::verify_and_construct(num_strings, block_size, sequence, packed_data, crc_code)))
+    }
+
+    /// WASM-specific version that returns result directly without threading
+    #[cfg(any(target_arch = "wasm32", target_arch = "wasm64"))]
+    pub fn read<R: BufRead>(reader: &mut R) -> Result<Self> {
+        let (num_strings, block_size, sequence, packed_data, crc_code) = Self::read_internal(reader)?;
+        Self::verify_and_construct(num_strings, block_size, sequence, packed_data, crc_code)
     }
 
     /// counterpoint to the read method
@@ -319,26 +343,34 @@ impl DictSectPFC {
         Ok(())
     }
 
-    /// sorted and unique terms
+    /// Compress sorted, unique terms from a `BTreeSet` into a PFC section.
     pub fn compress(terms: &BTreeSet<&str>, block_size: usize) -> Self {
+        Self::compress_iter(terms.iter().copied(), terms.len(), block_size)
+    }
+
+    /// Compress pre-sorted, unique terms into a PFC section.
+    ///
+    /// The caller must guarantee `terms` yields exactly `num_terms` items, which must not contain nul chars (U+0000), in ascending lexicographic order with no duplicates.
+    /// This entry point lets callers avoid materializing an intermediate `BTreeSet` or `Vec<&str>`
+    /// when they already have the sorted sequence (e.g. a sorted `Vec<u32>` of term indices resolved on the fly) — the major memory saver during NT ingest.
+    pub fn compress_iter<'a, I>(terms: I, num_terms: usize, block_size: usize) -> Self
+    where I: IntoIterator<Item = &'a str> {
         let mut compressed_terms = Vec::new();
         let mut offsets = Vec::new();
         let mut last_term: &[u8] = &[];
 
-        let num_terms = terms.len();
-        for (i, term) in terms.iter().enumerate() {
-            let term = term.as_bytes();
+        for (i, term) in terms.into_iter().enumerate() {
+            let term_bytes: &[u8] = term.as_bytes();
             if i % block_size == 0 {
                 offsets.push(compressed_terms.len());
-                compressed_terms.extend_from_slice(term);
+                compressed_terms.extend_from_slice(term_bytes);
             } else {
-                let common_prefix_len = last_term.iter().zip(term).take_while(|(a, b)| a == b).count();
+                let common_prefix_len = last_term.iter().zip(term_bytes).take_while(|(a, b)| a == b).count();
                 compressed_terms.extend_from_slice(&encode_vbyte(common_prefix_len));
-                compressed_terms.extend_from_slice(&term[common_prefix_len..]);
+                compressed_terms.extend_from_slice(&term_bytes[common_prefix_len..]);
             }
-
-            compressed_terms.push(0); // Null separator
-            last_term = term;
+            compressed_terms.push(0); // nul terminator
+            last_term = term_bytes;
         }
         if num_terms > 0 {
             offsets.push(compressed_terms.len());

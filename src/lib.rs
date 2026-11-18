@@ -86,6 +86,7 @@ fn query(hdt: Hdt)
 #![allow(clippy::if_not_else)]
 #![allow(clippy::into_iter_without_iter)]
 #![allow(clippy::len_without_is_empty)]
+#![allow(clippy::unsafe_derive_deserialize)]
 // multiple versions of syn crate in transitive dependencies
 #![allow(clippy::multiple_crate_versions)]
 /// Types for storing and reading data.
@@ -110,11 +111,13 @@ pub mod sparql;
 pub mod triples;
 /// Constants for triple terms
 pub mod vocab;
+#[cfg(target_arch = "wasm32")]
+pub mod wasm;
 
+use crate::containers::ControlInfo;
+use crate::dict_sect_pfc::DictSectPFC;
+use crate::four_sect_dict::FourSectDict;
 pub use crate::hdt::Hdt;
-use containers::ControlInfo;
-use dict_sect_pfc::DictSectPFC;
-use four_sect_dict::FourSectDict;
 pub use four_sect_dict::IdKind;
 
 #[cfg(test)]
