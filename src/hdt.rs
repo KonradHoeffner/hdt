@@ -1,11 +1,15 @@
+use crate::containers::{ControlInfo, control_info};
 use crate::four_sect_dict::{self, IdKind};
+use crate::header::Header;
 use crate::triples::{Id, ObjectIter, PredicateIter, PredicateObjectIter, SubjectIter, TripleId, TriplesBitmap};
-use crate::{FourSectDict, containers::ControlInfo, containers::control_info, header, header::Header};
+use crate::{FourSectDict, header};
 use bytesize::ByteSize;
 use log::{debug, error};
+use std::io::{BufRead, Write};
+use std::iter;
+use std::sync::Arc;
 #[cfg(feature = "cache")]
 use std::{fs::File, io::Seek, io::SeekFrom, path::Path, path::PathBuf};
-use std::{io::BufRead, io::Write, iter, sync::Arc};
 
 pub type Result<T> = core::result::Result<T, Error>;
 
@@ -60,9 +64,7 @@ pub enum Error {
 
 impl Hdt {
     #[deprecated(since = "0.4.0", note = "please use `read` instead")]
-    pub fn new(reader: impl BufRead) -> Result<Self> {
-        Self::read(reader)
-    }
+    pub fn new(reader: impl BufRead) -> Result<Self> { Self::read(reader) }
 
     /// Validates the leading global control info chunk, then returns the header section.
     pub fn read_header<R: BufRead>(reader: &mut R) -> header::Result<Header> {
@@ -94,7 +96,8 @@ impl Hdt {
     /// Write as N-Triples
     #[cfg(feature = "sophia")]
     pub fn write_nt(&self, write: &mut impl Write) -> std::io::Result<()> {
-        use sophia::{api::prelude::TripleSerializer, turtle::serializer::nt::NTriplesSerializer};
+        use sophia::api::prelude::TripleSerializer;
+        use sophia::turtle::serializer::nt::NTriplesSerializer;
         NTriplesSerializer::new(write).serialize_graph(self).map_err(|e| std::io::Error::other(format!("{e}")))?;
         Ok(())
     }
@@ -203,9 +206,7 @@ impl Hdt {
     }
 
     /// Recursive size in bytes on the heap.
-    pub fn size_in_bytes(&self) -> usize {
-        self.dict.size_in_bytes() + self.triples.size_in_bytes()
-    }
+    pub fn size_in_bytes(&self) -> usize { self.dict.size_in_bytes() + self.triples.size_in_bytes() }
 
     /// An iterator visiting *all* triples as strings in order.
     /// Using this method with a filter can be inefficient for large graphs,
@@ -337,7 +338,7 @@ impl Hdt {
         let [s, p, o] = pattern;
         // can't use slice: half_open_range_patterns_in_slices is still unstable, see https://github.com/rust-lang/rust/issues/67264
         match (s, p, o) {
-            (1.., _, _) => Box::new(SubjectIter::with_pattern(ts, [s, p, o]).map(move |t| [s, t[1], t[2]])),
+            (1.., ..) => Box::new(SubjectIter::with_pattern(ts, [s, p, o]).map(move |t| [s, t[1], t[2]])),
             (0, 1.., 1..) => Box::new(PredicateObjectIter::new(ts, p, o).map(move |sid| [sid, p, o])),
             (0, 1.., 0) => Box::new(PredicateIter::new(ts, p).map(move |t| [t[0], p, t[2]])),
             (0, 0, 1..) => Box::new(ObjectIter::new(ts, o).map(move |t| [t[0], t[1], o])),
@@ -356,9 +357,7 @@ struct TripleCache<'a> {
 
 impl<'a> TripleCache<'a> {
     /// Build a new [`TripleCache`] for the given [`Hdt`]
-    const fn new(hdt: &'a super::Hdt) -> Self {
-        TripleCache { hdt, tid: [0; 3], arc: [None, None, None] }
-    }
+    const fn new(hdt: &'a super::Hdt) -> Self { TripleCache { hdt, tid: [0; 3], arc: [None, None, None] } }
 
     /// Translate a triple of indexes into a triple of strings.
     fn translate(&mut self, t: TripleId) -> core::result::Result<StringTriple, TranslateError> {

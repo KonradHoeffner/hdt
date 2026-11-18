@@ -2,9 +2,12 @@ use crate::ControlInfo;
 use crate::containers::{AdjList, Bitmap, Sequence, bitmap, control_info, sequence};
 use bytesize::ByteSize;
 use log::error;
-use qwt::{AccessUnsigned, BitVector, BitVectorMut, QWT512, bitvector::rs_narrow::RSNarrow};
-use qwt::{mem_dbg::MemSize, mem_dbg::SizeFlags};
-use std::{cmp::Ordering, fmt, io::BufRead};
+use qwt::bitvector::rs_narrow::RSNarrow;
+use qwt::mem_dbg::{MemSize, SizeFlags};
+use qwt::{AccessUnsigned, BitVector, BitVectorMut, QWT512};
+use std::cmp::Ordering;
+use std::fmt;
+use std::io::BufRead;
 
 mod subject_iter;
 pub use subject_iter::SubjectIter;
@@ -88,9 +91,7 @@ impl OpIndex {
         self.sequence.size_in_bytes() + self.bitmap.size_in_bytes()
     }
     /// Find the first position in the OP index of the given object ID.
-    pub fn find(&self, o: Id) -> usize {
-        self.bitmap.select1(o - 1).unwrap() as usize
-    }
+    pub fn find(&self, o: Id) -> usize { self.bitmap.select1(o - 1).unwrap() as usize }
     /// Find the last position in the object index of the given object ID.
     pub fn last(&self, o: Id) -> usize {
         self.bitmap.select1(o).map_or_else(|| self.bitmap.len() - 1, |index| index as usize - 1)
@@ -277,9 +278,7 @@ impl TriplesBitmap {
     }
 
     /// Position in the wavelet index of the last predicate for the given subject ID.
-    pub fn last_y(&self, subject_id: usize) -> usize {
-        self.find_y(subject_id + 1) - 1
-    }
+    pub fn last_y(&self, subject_id: usize) -> usize { self.find_y(subject_id + 1) - 1 }
 
     /// Binary search in the wavelet matrix.
     fn bin_search_y(&self, element: usize, begin: usize, end: usize) -> Option<usize> {
@@ -348,18 +347,14 @@ impl TriplesBitmap {
     }
 
     /// Number of triples
-    pub const fn len(&self) -> usize {
-        self.adjlist_z.sequence.entries
-    }
+    pub const fn len(&self) -> usize { self.adjlist_z.sequence.entries }
 }
 
 impl<'a> IntoIterator for &'a TriplesBitmap {
     type Item = TripleId;
     type IntoIter = SubjectIter<'a>;
 
-    fn into_iter(self) -> Self::IntoIter {
-        SubjectIter::new(self)
-    }
+    fn into_iter(self) -> Self::IntoIter { SubjectIter::new(self) }
 }
 
 /// Subject, predicate or object ID, starting at 1.
@@ -395,7 +390,9 @@ pub(crate) fn write_triples_section(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{FourSectDict, IdKind, header::Header, tests::init};
+    use crate::header::Header;
+    use crate::tests::init;
+    use crate::{FourSectDict, IdKind};
     use fs_err::File;
     use pretty_assertions::assert_eq;
     use std::io::BufReader;

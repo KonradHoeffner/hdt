@@ -114,8 +114,10 @@ pub mod vocab;
 #[cfg(target_arch = "wasm32")]
 pub mod wasm;
 
+use crate::containers::ControlInfo;
+use crate::dict_sect_pfc::DictSectPFC;
+use crate::four_sect_dict::FourSectDict;
 pub use crate::hdt::Hdt;
-use crate::{containers::ControlInfo, dict_sect_pfc::DictSectPFC, four_sect_dict::FourSectDict};
 pub use four_sect_dict::IdKind;
 
 #[cfg(test)]

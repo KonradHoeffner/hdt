@@ -1,7 +1,9 @@
 use crate::Hdt;
 use spareval::{InternalQuad, QueryEvaluationError, QueryEvaluator, QueryableDataset};
-use spargebra::{SparqlParser, term::BlankNode, term::NamedNode, term::Term};
-use std::{io::Error, io::ErrorKind, str::FromStr};
+use spargebra::SparqlParser;
+use spargebra::term::{BlankNode, NamedNode, Term};
+use std::io::{Error, ErrorKind};
+use std::str::FromStr;
 
 /// Create the correct term for a given resource string.
 /// Slow, use the appropriate method if you know which type (Literal, URI, or blank node) the string has.
@@ -65,13 +67,9 @@ impl<'a> QueryableDataset<'a> for &'a Hdt {
         v.into_iter()
     }
 
-    fn internalize_term(&self, term: Term) -> Result<String, Error> {
-        Ok(term_to_hdt_bgp_str(term))
-    }
+    fn internalize_term(&self, term: Term) -> Result<String, Error> { Ok(term_to_hdt_bgp_str(term)) }
 
-    fn externalize_term(&self, term: String) -> Result<Term, Error> {
-        hdt_bgp_str_to_term(&term)
-    }
+    fn externalize_term(&self, term: String) -> Result<Term, Error> { hdt_bgp_str_to_term(&term) }
 }
 
 pub fn query<'a>(q: &str, hdt: &'a Hdt) -> Result<spareval::QueryResults<'a>, QueryEvaluationError> {
@@ -130,11 +128,15 @@ mod tests {
     #[cfg(feature = "sophia")]
     #[cfg(feature = "nt")]
     fn w3c_tests() -> Result<()> {
+        use sophia::api::graph::Graph;
         use sophia::api::ns::{Namespace, rdf};
+        use sophia::api::parser::TripleParser;
         use sophia::api::prelude::{Any, Triple, TripleSerializer, TripleSource};
-        use sophia::{api::graph::Graph, api::parser::TripleParser, api::term::SimpleTerm, api::term::Term};
-        use sophia::{inmem::graph::FastGraph, iri::resolve::BaseIriRef};
-        use sophia::{turtle::parser::turtle::TurtleParser, turtle::serializer::nt::NTriplesSerializer};
+        use sophia::api::term::{SimpleTerm, Term};
+        use sophia::inmem::graph::FastGraph;
+        use sophia::iri::resolve::BaseIriRef;
+        use sophia::turtle::parser::turtle::TurtleParser;
+        use sophia::turtle::serializer::nt::NTriplesSerializer;
         use std::path::{Path, PathBuf};
 
         const MF: Namespace<&str> =
@@ -279,7 +281,8 @@ mod tests {
         }
 
         use fs_err::{OpenOptions, create_dir_all};
-        use std::{collections::HashMap, io::BufWriter, io::Write};
+        use std::collections::HashMap;
+        use std::io::{BufWriter, Write};
         let mut count = 0;
         let mut skipped = 0;
         for sparql_test_version in ["sparql10", "sparql11", "sparql12"] {

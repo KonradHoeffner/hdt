@@ -2,11 +2,16 @@
 /// Dictionary section with plain front coding.
 /// See <https://www.rdfhdt.org/hdt-binary-format/#DictionarySectionPlainFrontCoding>.
 use crate::containers::vbyte::{decode_vbyte_delta, encode_vbyte, read_vbyte};
-use crate::{containers::Sequence, containers::sequence, triples::Id};
+use crate::containers::{Sequence, sequence};
+use crate::triples::Id;
 use bytesize::ByteSize;
+use std::cmp::{Ordering, min};
+use std::collections::BTreeSet;
+use std::io::{BufRead, Write};
+use std::sync::Arc;
 #[cfg(not(any(target_arch = "wasm32", target_arch = "wasm64")))]
 use std::thread::{JoinHandle, spawn};
-use std::{cmp::Ordering, cmp::min, collections::BTreeSet, fmt, io::BufRead, io::Write, str, sync::Arc};
+use std::{fmt, str};
 use thiserror::Error;
 
 pub type Result<T> = core::result::Result<T, Error>;
@@ -66,9 +71,7 @@ pub enum ExtractError {
 
 impl DictSectPFC {
     /// size in bytes of the dictionary section
-    pub fn size_in_bytes(&self) -> usize {
-        self.sequence.size_in_bytes() + self.packed_data.len()
-    }
+    pub fn size_in_bytes(&self) -> usize { self.sequence.size_in_bytes() + self.packed_data.len() }
 
     fn index_str(&self, index: usize) -> &str {
         let position: usize = self.sequence.get(index);
@@ -220,9 +223,7 @@ impl DictSectPFC {
     }
 
     /// deprecated: we should be able to remove this as it is public now
-    pub const fn num_strings(&self) -> usize {
-        self.num_strings
-    }
+    pub const fn num_strings(&self) -> usize { self.num_strings }
 
     /// Common parsing logic for reading a dictionary section.
     /// Returns the parsed components and the CRC32 code to be verified.
@@ -353,9 +354,7 @@ impl DictSectPFC {
     /// This entry point lets callers avoid materializing an intermediate `BTreeSet` or `Vec<&str>`
     /// when they already have the sorted sequence (e.g. a sorted `Vec<u32>` of term indices resolved on the fly) — the major memory saver during NT ingest.
     pub fn compress_iter<'a, I>(terms: I, num_terms: usize, block_size: usize) -> Self
-    where
-        I: IntoIterator<Item = &'a str>,
-    {
+    where I: IntoIterator<Item = &'a str> {
         let mut compressed_terms = Vec::new();
         let mut offsets = Vec::new();
         let mut last_term: &[u8] = &[];
@@ -393,7 +392,10 @@ impl DictSectPFC {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{ControlInfo, hdt::tests::snikmeta, header::Header, tests::init};
+    use crate::ControlInfo;
+    use crate::hdt::tests::snikmeta;
+    use crate::header::Header;
+    use crate::tests::init;
     use fs_err::File;
     use pretty_assertions::assert_eq;
     use std::io::BufReader;

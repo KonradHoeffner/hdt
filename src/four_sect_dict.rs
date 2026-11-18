@@ -187,7 +187,8 @@ impl UnvalidatedFourSectDict {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{header::Header, tests::init};
+    use crate::header::Header;
+    use crate::tests::init;
     use fs_err::File;
     use pretty_assertions::assert_eq;
     use std::io::BufReader;

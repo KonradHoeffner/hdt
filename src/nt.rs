@@ -1,16 +1,24 @@
 // //! *This module is available only if HDT is built with the experimental `"nt"` feature.*
 use super::concurrent_interner::{Interner, Terms};
-use crate::containers::{AdjList, Bitmap, Sequence};
+use crate::containers::rdf::Id;
+use crate::containers::{AdjList, Bitmap, ControlInfo, Sequence};
+use crate::header::Header;
 use crate::triples::{Id as HdtId, Order, TripleId, TriplesBitmap, write_triples_section};
-use crate::{DictSectPFC, FourSectDict, Hdt, containers::ControlInfo, containers::rdf::Id, header::Header};
+use crate::{DictSectPFC, FourSectDict, Hdt};
 use bitset_core::BitSet;
 use bytesize::ByteSize;
 use log::{debug, error};
-use oxrdf::{Term, vocab::xsd};
+use oxrdf::Term;
+use oxrdf::vocab::xsd;
 use oxttl::NTriplesParser;
 use qwt::BitVectorMut;
 use rayon::prelude::*;
-use std::{collections::BTreeSet, io::Error, io::ErrorKind::InvalidData, path::Path, sync::Arc, thread};
+use std::collections::BTreeSet;
+use std::io::Error;
+use std::io::ErrorKind::InvalidData;
+use std::path::Path;
+use std::sync::Arc;
+use std::thread;
 
 pub type Result<T> = std::io::Result<T>;
 type Simd = [u64; 4];
@@ -179,7 +187,8 @@ fn build_header(
 ) -> Header {
     let mut header = Header { format: "ntriples".to_owned(), length: 0, body: BTreeSet::new() };
     {
-        use crate::containers::rdf::{Literal, Term, Term::Literal as Lit, Triple};
+        use crate::containers::rdf::Term::Literal as Lit;
+        use crate::containers::rdf::{Literal, Term, Triple};
         use crate::vocab::*;
 
         const ORDER: &str = "SPO";
@@ -530,13 +539,17 @@ fn build_dict_and_id_maps(
 
 #[cfg(test)]
 pub mod tests {
-    use super::super::{StringTriple, tests::snikmeta_check};
+    use super::super::StringTriple;
+    use super::super::tests::snikmeta_check;
     use super::Hdt;
-    use crate::{hdt::tests::snikmeta, tests::init};
+    use crate::hdt::tests::snikmeta;
+    use crate::tests::init;
     use color_eyre::Result;
     use fs_err::File;
     use pretty_assertions::assert_eq;
-    use std::{io::Cursor, io::Write, path::Path, sync::Arc};
+    use std::io::{Cursor, Write};
+    use std::path::Path;
+    use std::sync::Arc;
 
     /// Regression test for #131. Escapes are N-Triples syntax, not part of a term's value,
     /// so the dictionary must hold the decoded value and each serialization must escape it exactly once.

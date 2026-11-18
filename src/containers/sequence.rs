@@ -2,7 +2,9 @@ use super::vbyte::{encode_vbyte, read_vbyte};
 use bytesize::ByteSize;
 #[cfg(feature = "cache")]
 use serde::{self, Deserialize, Serialize};
-use std::{fmt, io::BufRead, io::Write, mem::size_of};
+use std::fmt;
+use std::io::{BufRead, Write};
+use std::mem::size_of;
 
 const USIZE_BITS: usize = usize::BITS as usize;
 
@@ -100,9 +102,7 @@ impl<'a> IntoIterator for &'a Sequence {
     type Item = usize;
     type IntoIter = SequenceIter<'a>;
 
-    fn into_iter(self) -> Self::IntoIter {
-        SequenceIter { sequence: self, i: 0 }
-    }
+    fn into_iter(self) -> Self::IntoIter { SequenceIter { sequence: self, i: 0 } }
 }
 
 impl Sequence {
@@ -131,9 +131,7 @@ impl Sequence {
     }
 
     /// Size in bytes on the heap.
-    pub const fn size_in_bytes(&self) -> usize {
-        (self.data.len() * USIZE_BITS) >> 3
-    }
+    pub const fn size_in_bytes(&self) -> usize { (self.data.len() * USIZE_BITS) >> 3 }
 
     /// Read sequence including metadata from HDT data.
     pub fn read<R: BufRead>(reader: &mut R) -> Result<Self> {

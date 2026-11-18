@@ -2,17 +2,24 @@
 /// Under development, parameters may change.
 use bytesize::ByteSize;
 use clap::{Parser, Subcommand};
-use color_eyre::{config::HookBuilder, eyre::Report, eyre::WrapErr};
+use color_eyre::config::HookBuilder;
+use color_eyre::eyre::{Report, WrapErr};
 //use log::info;
 use fs_err::{File, metadata};
-use hdt::{Hdt, containers::ControlInfo, header::Header};
+use hdt::Hdt;
+use hdt::containers::ControlInfo;
+use hdt::header::Header;
+use sophia::api::graph::Graph;
+use sophia::api::prelude::{TripleSerializer, TripleSource};
 //use sophia::api::prelude::Stringifier;
 use sophia::inmem::graph::LightGraph;
 use sophia::turtle::parser::{nt, turtle};
 use sophia::turtle::serializer::nt::NTriplesSerializer;
 use sophia::turtle::serializer::turtle::{TurtleConfig, TurtleSerializer};
-use sophia::{api::graph::Graph, api::prelude::TripleSerializer, api::prelude::TripleSource};
-use std::{ffi::OsStr, io::BufReader, io::BufWriter, io::Write, path::Path, path::PathBuf, time::Instant};
+use std::ffi::OsStr;
+use std::io::{BufReader, BufWriter, Write};
+use std::path::{Path, PathBuf};
+use std::time::Instant;
 //use std::io::{BufReader, stdin};
 
 /*enum Format {
@@ -73,9 +80,7 @@ impl Write for CreateOnWrite<'_> {
         file.write(buf)
     }
 
-    fn flush(&mut self) -> std::io::Result<()> {
-        self.file.as_mut().map_or(Ok(()), Write::flush)
-    }
+    fn flush(&mut self) -> std::io::Result<()> { self.file.as_mut().map_or(Ok(()), Write::flush) }
 }
 
 fn main() -> Result<(), Report> {

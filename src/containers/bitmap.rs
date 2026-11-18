@@ -1,11 +1,13 @@
 //! Bitmap with rank and select support read from an HDT file.
 use crate::containers::vbyte::{encode_vbyte, read_vbyte};
 use bytesize::ByteSize;
+use qwt::bitvector::rs_narrow::RSNarrow;
 use qwt::mem_dbg::{MemSize, SizeFlags};
-use qwt::{AccessBin, BitVector, BitVectorMut, RankBin, SelectBin, bitvector::rs_narrow::RSNarrow};
+use qwt::{AccessBin, BitVector, BitVectorMut, RankBin, SelectBin};
 #[cfg(feature = "cache")]
 use serde::{Deserialize, Serialize};
-use std::{fmt, io::BufRead};
+use std::fmt;
+use std::io::BufRead;
 
 /// Compact bitmap representation with rank and select support.
 #[derive(Clone)]
@@ -41,9 +43,7 @@ impl fmt::Debug for Bitmap {
 }
 
 impl From<BitVector> for Bitmap {
-    fn from(bv: BitVector) -> Self {
-        Bitmap { dict: bv.into() }
-    }
+    fn from(bv: BitVector) -> Self { Bitmap { dict: bv.into() } }
 }
 
 impl From<BitVectorMut> for Bitmap {
@@ -61,9 +61,7 @@ impl Bitmap {
     }
 
     /// Size in bytes on the heap.
-    pub fn size_in_bytes(&self) -> usize {
-        self.dict.mem_size(SizeFlags::default())
-    }
+    pub fn size_in_bytes(&self) -> usize { self.dict.mem_size(SizeFlags::default()) }
 
     /// Number of bits in the bitmap, multiple of 64
     pub fn len(&self) -> usize {
@@ -72,14 +70,10 @@ impl Bitmap {
     }
 
     /// Number of bits set
-    pub fn num_ones(&self) -> usize {
-        self.dict.count_ones()
-    }
+    pub fn num_ones(&self) -> usize { self.dict.count_ones() }
 
     /// Returns the position of the k-1-th one bit or None if there aren't that many.
-    pub fn select1(&self, k: usize) -> Option<usize> {
-        self.dict.select1(k)
-    }
+    pub fn select1(&self, k: usize) -> Option<usize> { self.dict.select1(k) }
 
     /// Returns the number of one bits from the 0-th bit to the k-1-th bit. Panics if self.len() < pos.
     pub fn rank(&self, k: usize) -> usize {

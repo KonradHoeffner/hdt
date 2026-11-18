@@ -20,7 +20,9 @@
 //! contention the same way `dashmap` does internally.
 use ahash::RandomState;
 use hashbrown::HashTable;
-use std::{str, sync::Mutex, sync::atomic::AtomicU32, sync::atomic::Ordering};
+use std::str;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicU32, Ordering};
 
 /// Number of lock shards. Power of two so the shard index is a mask of the hash.
 const SHARD_COUNT: usize = 64;
@@ -89,9 +91,7 @@ impl Interner {
     }
 
     /// Number of distinct terms interned so far.
-    pub fn len(&self) -> usize {
-        self.next.load(Ordering::Relaxed) as usize
-    }
+    pub fn len(&self) -> usize { self.next.load(Ordering::Relaxed) as usize }
 
     /// Consume the interner into an index-addressable, owned view of the terms.
     /// Moves the packed shard buffers out directly — no string bytes are copied.
@@ -133,9 +133,7 @@ pub(crate) struct Terms {
 }
 
 impl Terms {
-    pub const fn len(&self) -> usize {
-        self.locations.len()
-    }
+    pub const fn len(&self) -> usize { self.locations.len() }
 
     /// Raw bytes of the term at `idx`.
     fn raw(&self, idx: u32) -> &[u8] {
@@ -146,15 +144,11 @@ impl Terms {
     /// Order two terms by their bytes. For valid UTF-8 this equals `str`
     /// ordering, so the dictionary sort compares bytes directly and never
     /// re-validates UTF-8 in the hot comparison path.
-    pub fn cmp(&self, a: u32, b: u32) -> std::cmp::Ordering {
-        self.raw(a).cmp(self.raw(b))
-    }
+    pub fn cmp(&self, a: u32, b: u32) -> std::cmp::Ordering { self.raw(a).cmp(self.raw(b)) }
 
     /// The term at `idx`. The bytes were copied from a `&str`, so they are valid
     /// UTF-8.
-    pub fn get(&self, idx: u32) -> &str {
-        str::from_utf8(self.raw(idx)).expect("interned bytes are valid UTF-8")
-    }
+    pub fn get(&self, idx: u32) -> &str { str::from_utf8(self.raw(idx)).expect("interned bytes are valid UTF-8") }
 }
 
 #[cfg(test)]
@@ -206,7 +200,8 @@ mod tests {
     /// every returned index still round-trips.
     #[test]
     fn concurrent_growth_bounded() {
-        use std::{sync::Arc, sync::Barrier, thread};
+        use std::sync::{Arc, Barrier};
+        use std::thread;
 
         const THREADS: usize = 64;
         const STRINGS_PER_THREAD: usize = 200;

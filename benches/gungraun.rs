@@ -2,7 +2,9 @@ use color_eyre::eyre::WrapErr;
 use fs_err::File;
 use gungraun::{library_benchmark, library_benchmark_group, main};
 use hdt::Hdt;
-use sophia::{api::graph::Graph, api::term::IriRef, api::term::SimpleTerm, api::term::matcher::Any};
+use sophia::api::graph::Graph;
+use sophia::api::term::matcher::Any;
+use sophia::api::term::{IriRef, SimpleTerm};
 
 const TYPE: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#type";
 const PERSON: &str = "http://dbpedia.org/ontology/Person";
@@ -15,27 +17,19 @@ fn load() -> Hdt {
 }
 
 #[library_benchmark]
-fn bench_load() -> Hdt {
-    load()
-}
+fn bench_load() -> Hdt { load() }
 
 #[library_benchmark]
 #[bench::default(load())]
-fn query_all(hdt: Hdt) {
-    hdt.triples_with_pattern(None, None, None).count();
-}
+fn query_all(hdt: Hdt) { hdt.triples_with_pattern(None, None, None).count(); }
 
 #[library_benchmark]
 #[bench::default(load())]
-fn query_all_sophia(hdt: Hdt) {
-    hdt.triples_matching(Any, Any, Any).count();
-}
+fn query_all_sophia(hdt: Hdt) { hdt.triples_matching(Any, Any, Any).count(); }
 
 #[library_benchmark]
 #[bench::default(load())]
-fn query_po(hdt: Hdt) {
-    hdt.triples_with_pattern(None, Some(TYPE), Some(PERSON)).count();
-}
+fn query_po(hdt: Hdt) { hdt.triples_with_pattern(None, Some(TYPE), Some(PERSON)).count(); }
 
 #[library_benchmark]
 #[bench::default(load())]
@@ -47,9 +41,7 @@ fn query_po_sophia(hdt: Hdt) {
 
 #[library_benchmark]
 #[bench::default(load())]
-fn query_o(hdt: Hdt) {
-    hdt.triples_with_pattern(None, None, Some(PERSON)).count();
-}
+fn query_o(hdt: Hdt) { hdt.triples_with_pattern(None, None, Some(PERSON)).count(); }
 
 #[library_benchmark]
 #[bench::default(load())]

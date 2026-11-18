@@ -1,6 +1,8 @@
 //! I define [`HdtTerm`], an implementation of [`sophia::api::term::Term`].
+use sophia::api::MownStr;
+use sophia::api::ns::{rdf, xsd};
 use sophia::api::term::{BaseDirection, BnodeId, LanguageTag, Term, TermKind};
-use sophia::{api::MownStr, api::ns::rdf, api::ns::xsd, iri::IriRef};
+use sophia::iri::IriRef;
 use std::sync::{Arc, LazyLock};
 
 pub static XSD_STRING: LazyLock<IriRef<Arc<str>>> =
@@ -44,8 +46,7 @@ impl HdtTerm {
 impl Term for HdtTerm {
     type BorrowTerm<'x>
         = &'x Self
-    where
-        Self: 'x;
+    where Self: 'x;
 
     fn kind(&self) -> TermKind {
         match self {
@@ -55,9 +56,7 @@ impl Term for HdtTerm {
         }
     }
 
-    fn borrow_term(&self) -> Self::BorrowTerm<'_> {
-        self
-    }
+    fn borrow_term(&self) -> Self::BorrowTerm<'_> { self }
 
     fn iri(&self) -> Option<sophia::api::term::IriRef<mownstr::MownStr<'_>>> {
         match self {
@@ -96,19 +95,13 @@ impl Term for HdtTerm {
     }
 
     // added in Sophia 0.10; as we don't support RDF 1.2 base directions return None for now
-    fn base_direction(&self) -> Option<BaseDirection> {
-        None
-    }
+    fn base_direction(&self) -> Option<BaseDirection> { None }
 }
 
 impl PartialEq for HdtTerm {
-    fn eq(&self, other: &Self) -> bool {
-        Term::eq(self, other)
-    }
+    fn eq(&self, other: &Self) -> bool { Term::eq(self, other) }
 }
 
 impl Eq for HdtTerm {}
 
-fn mown2arc(m: MownStr) -> Arc<str> {
-    Box::<str>::from(m).into()
-}
+fn mown2arc(m: MownStr) -> Arc<str> { Box::<str>::from(m).into() }
