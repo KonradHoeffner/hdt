@@ -33,9 +33,7 @@ jobs:
         with:
           components: clippy
       - name: Install Rust nightly for rustfmt
-        uses: dtolnay/rust-toolchain@nightly
-        with:
-          components: rustfmt
+        run: rustup toolchain install nightly --profile minimal --component rustfmt
       - name: fmt
         run: cargo +nightly fmt -- --check
       - name: check feature combinations
