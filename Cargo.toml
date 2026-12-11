@@ -87,7 +87,7 @@ gungraun = "0.20"
 color-eyre = "0.6"
 fs-err = "3.3.2"
 sparesults = "0.3"
-walkdir = "2.5.0"
+walkdir = "3.0.0"
 
 [[example]]
 name = "write"
