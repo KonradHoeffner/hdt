@@ -45,7 +45,7 @@ jobs:
           }' > loc.md
 
       - name: Post Sticky Comment
-        uses: marocchino/sticky-pull-request-comment@v3
+        uses: marocchino/sticky-pull-request-comment@v4
         if: github.event.pull_request
         with:
           path: loc.md
